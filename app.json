@@ -1,0 +1,23 @@
+{
+  "name": "IstkharMusic",
+  "description": "Telegram group voice chat music bot.",
+  "keywords": ["telegram", "music", "bot", "voice-chat"],
+  "stack": "container",
+  "formation": {
+    "worker": { "quantity": 1, "size": "basic" }
+  },
+  "env": {
+    "API_ID": { "description": "From https://my.telegram.org", "required": true },
+    "API_HASH": { "description": "From https://my.telegram.org", "required": true },
+    "BOT_TOKEN": { "description": "Bot token from @BotFather", "required": true },
+    "OWNER_ID": { "description": "Your Telegram user id", "required": true },
+    "MONGO_DB_URI": { "description": "MongoDB connection string", "required": true },
+    "LOG_GROUP_ID": { "description": "Log group id (e.g. -100123...)", "required": true },
+    "STRING_SESSION": { "description": "Pyrogram string session of the assistant account", "required": true },
+    "STRING_SESSION2": { "description": "Optional second assistant", "required": false },
+    "STRING_SESSION3": { "description": "Optional third assistant", "required": false },
+    "SUPPORT_CHANNEL": { "description": "Updates channel link", "value": "https://t.me/betabot_hub", "required": false },
+    "SUPPORT_CHAT": { "description": "Support chat link", "value": "https://t.me/betabot_support", "required": false },
+    "COOKIE_URL": { "description": "Optional yt-dlp cookies link (pastebin/batbin)", "required": false }
+  }
+}

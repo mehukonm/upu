@@ -1,0 +1,12 @@
+version: '3.8'
+services:
+  istkharmusic:
+    build: .
+    container_name: istkhar_music_bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./IstkharMusic/cookies:/app/IstkharMusic/cookies
+      - ./downloads:/app/downloads
+    command: bash start

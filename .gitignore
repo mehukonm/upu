@@ -1,0 +1,10 @@
+.env
+__pycache__/
+*.pyc
+*.session
+*.session-journal
+log.txt
+cache/
+downloads/
+IstkharMusic/cookies/*.txt
+.vscode/

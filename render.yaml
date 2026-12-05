@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: istkhar-music
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: API_ID
+        sync: false
+      - key: API_HASH
+        sync: false
+      - key: BOT_TOKEN
+        sync: false
+      - key: OWNER_ID
+        sync: false
+      - key: MONGO_DB_URI
+        sync: false
+      - key: LOG_GROUP_ID
+        sync: false
+      - key: STRING_SESSION
+        sync: false
+      - key: STRING_SESSION2
+        sync: false
+      - key: SUPPORT_CHANNEL
+        value: https://t.me/betabot_hub
+      - key: SUPPORT_CHAT
+        value: https://t.me/betabot_support
