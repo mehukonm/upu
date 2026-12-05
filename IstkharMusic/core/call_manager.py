@@ -1,6 +1,3 @@
-# ==============================================================================
-# call_manager.py - call components (utils, manager, player, controls, queue)
-# ==============================================================================
 
 import asyncio
 import logging
@@ -17,29 +14,14 @@ from IstkharMusic import app, config, db, lang, logger, queue, userbot, yt
 from IstkharMusic.helpers import Media, Track, buttons, thumb
 
 
-# ---- utils ----
-"""
-# ==============================================================================
-# utils.py - Calls Utilities
-# ==============================================================================
-# Stateless utilities for PyTgCalls integration:
-# - PyTgCalls error filter for cleaner logs
-# - Retry wrappers for Telegram message/photo edits during FloodWaits
-# ==============================================================================
-"""
-
-
 class PyTgCallsErrorFilter(logging.Filter):
     def filter(self, record):
         msg = record.getMessage()
-        # ignore UpdateGroupCall errors
-        if 'UpdateGroupCall' in msg:
+        if "UpdateGroupCall" in msg:
             return False
-        # ignore connection errors after a call ends
-        if 'Connection with chat id' in msg and 'not found' in msg:
+        if "Connection with chat id" in msg and "not found" in msg:
             return False
-        # ignore InvalidStateError from PyTgCalls clear_call
-        if 'invalid state' in msg.lower() and 'set_exception' in msg:
+        if "invalid state" in msg.lower() and "set_exception" in msg:
             return False
         return True
 
@@ -61,7 +43,6 @@ class CallsUtils:
         self.controller = controller
 
     async def edit_media_with_retry(self, message: Message, media_obj: InputMediaPhoto, reply_markup):
-        # edit media and handle FloodWait
         try:
             return await message.edit_media(media=media_obj, reply_markup=reply_markup)
         except errors.FloodWait as fw:
@@ -76,7 +57,6 @@ class CallsUtils:
             return None
 
     async def send_photo_with_retry(self, chat_id: int, photo, caption: str, reply_markup):
-        # Send photo with FloodWait handling.
         try:
             return await app.send_photo(
                 chat_id=chat_id,
@@ -99,19 +79,6 @@ class CallsUtils:
             return None
 
 
-# ---- manager ----
-"""
-# ==============================================================================
-# manager.py - Calls Lifecycle Manager
-# ==============================================================================
-# Manages the PyTgCalls lifecycle and update events:
-# - Boots up PyTgCalls clients for all userbots
-# - Registers event decorators before starting clients
-# - Pings client latency
-# ==============================================================================
-"""
-
-
 class CallsManager:
     def __init__(self, controller):
         self.controller = controller
@@ -119,7 +86,7 @@ class CallsManager:
     async def boot(self) -> None:
         PyTgCallsSession.notice_displayed = True
         for ub in userbot.clients:
-            client = PyTgCalls(ub, cache_duration=100)
+            client = PyTgCalls(ub)
             await self.decorators(client)
             await client.start()
             self.controller.clients.append(client)
@@ -158,21 +125,6 @@ class CallsManager:
                 return
             except Exception as e:
                 logger.debug(f"Ignoring update handler error: {e}")
-
-
-# ---- player ----
-"""
-# ==============================================================================
-# player.py - Calls Playback Engine (Direct Streaming / Anti-Glitch)
-# ==============================================================================
-# Core logic for starting and switching streams in PyTgCalls:
-# - Validates direct stream URLs and pre-builds UI/thumbnail before starting audio
-# - Deep FFmpeg packet buffering, timestamp smoothing, and HTTP auto-reconnect
-# - Seamless in-place stream switching (no WebRTC teardown between tracks)
-# ==============================================================================
-"""
-
-
 class CallPlayer:
     def __init__(self, controller):
         self.controller = controller
@@ -184,7 +136,6 @@ class CallPlayer:
         seek_time: int,
         audio_fx: str | None,
     ) -> str:
-        """Build anti-glitch FFmpeg parameters for smooth, uninterrupted direct streaming."""
         is_remote = str(media_path).startswith(("http://", "https://"))
         parts: list[str] = []
 
@@ -194,8 +145,6 @@ class CallPlayer:
                 "-reconnect_delay_max 5 -rw_timeout 15000000"
             )
 
-        # Deep input queue + timestamp regeneration/corrupt-packet discard
-        # prevents 20ms Opus frame underruns during brief VPS I/O or network hiccups.
         parts.append("-thread_queue_size 1024")
         parts.append("-fflags +genpts+discardcorrupt")
         parts.append("-probesize 10M -analyzeduration 5M")
@@ -206,12 +155,7 @@ class CallPlayer:
             parts.append(f"-ss {seek_time}")
 
         if not is_video:
-            # Drop video/subtitle/data tracks and cap threads to avoid VPS CPU thrashing
             parts.append("-vn -sn -dn -threads 2")
-            # PTS jitter smoothing keeps streamed WebM/M4A audio from chopping.
-            # It is needed WITH effects too, so it is prepended to the chain
-            # instead of being replaced by it (that was dropping it whenever a
-            # Studio/Karaoke effect was on).
             smooth = "aresample=async=1:first_pts=0"
             chain = f"{smooth},{audio_fx}" if audio_fx else smooth
             parts.append(f'-filter_complex "{chain}"')
@@ -220,7 +164,6 @@ class CallPlayer:
 
     @staticmethod
     def _build_now_playing_ui(chat_id: int, media: Media | Track, _lang: dict):
-        """Prepare caption and inline keyboard before playback starts."""
         text = _lang["play_media"].format(
             media.url,
             media.title,
@@ -254,7 +197,7 @@ class CallPlayer:
             percentage = 0 if duration == 0 else min((played / duration) * 100, 100)
             filled = int(round(bar_length * percentage / 100))
             timer_bar = "—" * filled + "●" + "—" * (bar_length - filled)
-            fmt = '%H:%M:%S' if duration >= 3600 else '%M:%S'
+            fmt = "%H:%M:%S" if duration >= 3600 else "%M:%S"
             played_time = time_module.strftime(fmt, time_module.gmtime(played))
             total_time = time_module.strftime(fmt, time_module.gmtime(duration))
             timer_text = f"{played_time} {timer_bar} {total_time}"
@@ -272,9 +215,7 @@ class CallPlayer:
         seek_time: int = 0,
     ) -> None:
         async with self.controller.get_lock(chat_id):
-            await self._play_media_impl(
-                chat_id, message, media, seek_time
-            )
+            await self._play_media_impl(chat_id, message, media, seek_time)
 
     async def _play_media_impl(
         self,
@@ -283,34 +224,18 @@ class CallPlayer:
         media: Media | Track,
         seek_time: int = 0,
     ) -> None:
-        """Play direct stream URL in voice chat.
-
-        Args:
-            chat_id: Where to stream audio
-            message: Message to edit/delete (if any)
-            media: Media object containing direct stream URL in file_path
-            seek_time: Position to seek to (seconds)
-        """
         seek_time = max(0, seek_time)
 
         client = await db.get_assistant(chat_id)
         _lang = await lang.get_lang(chat_id)
-        await db.get_autoplay(chat_id)  # Cache autoplay button state
+        await db.get_autoplay(chat_id)
 
-        # Resolve (or refresh) the direct stream URL.
-        # YouTube ki stream URL kuch ghante me expire ho jati hai. Lambi queue,
-        # loop ya seek me purani URL mar chuki hoti hai aur gaana chalta hi nahi.
-        # Isliye bajane se theek pehle hamesha yt.stream_url() se puchte hain -
-        # wo 15 minute tak cache se turant deta hai, uske baad nayi nikal leta hai.
-        # Telegram se aayi local file aur user ki apni direct link ko haath nahi lagate.
         media_id = str(getattr(media, "id", "") or "")
         current_path = str(media.file_path or "")
         needs_stream_url = (
             bool(re.fullmatch(r"[A-Za-z0-9_-]{11}", media_id))
             and (not current_path or current_path.startswith(("http://", "https://")))
         )
-        # Video me tasveer aur awaaz alag-alag URL se aati hain (YouTube 360p ke
-        # upar dono ek saath nahi deta). Isliye niche audio_path alag set hota hai.
         audio_stream_url = None
 
         if needs_stream_url:
@@ -325,14 +250,13 @@ class CallPlayer:
                     fresh_url, audio_stream_url = await stream_pair(
                         media.id, is_live=is_live, video=is_video,
                     )
-                else:   # purani youtube.py abhi tak lagi ho to bhi na toote
+                else:
                     fresh_url = await yt.stream_url(
                         media.id, is_live=is_live, video=is_video,
                     )
             finally:
                 await lock.acquire()
 
-            # Nayi URL na mili to purani mat mitao - ho sakta hai wo abhi bhi chalti ho
             if fresh_url:
                 media.file_path = fresh_url
 
@@ -347,8 +271,6 @@ class CallPlayer:
                 logger.error(f"No stream URL for media in {chat_id}")
             return
 
-        # Pre-generate thumbnail and UI BEFORE starting playback so CPU/PIL work
-        # happens during the brief pre-start pause instead of while audio is streaming.
         if config.THUMB_GEN and isinstance(media, Track):
             if not getattr(media, "thumbnail", None) and re.fullmatch(r"[A-Za-z0-9_-]{11}", media.id):
                 media.thumbnail = f"https://i.ytimg.com/vi/{media.id}/hqdefault.jpg"
@@ -356,7 +278,6 @@ class CallPlayer:
         else:
             _thumb = config.DEFAULT_THUMB
 
-        # Make sure this is a valid group chat
         try:
             chat = await app.get_chat(chat_id)
             if chat.type not in [enums.ChatType.SUPERGROUP, enums.ChatType.GROUP, enums.ChatType.CHANNEL]:
@@ -369,7 +290,6 @@ class CallPlayer:
 
         is_video = getattr(media, "video", False)
 
-        # STUDIO / KARAOKE effects (audio stream only)
         audio_fx = None
         if not is_video:
             from IstkharMusic.helpers._audio_effects import build_filter
@@ -390,9 +310,6 @@ class CallPlayer:
 
         kwargs = {
             "media_path": media.file_path,
-            # audio_path bhi dena ZAROORI hai (purane code jaisa: awaaz beech me
-            # gayab na ho). Video me awaaz alag URL se aati hai - wahi yahan
-            # jati hai. Audio-only me dono ek hi URL hote hain.
             "audio_path": audio_stream_url or media.file_path,
             "audio_parameters": types.AudioQuality.HIGH,
             "audio_flags": types.MediaStream.Flags.REQUIRED,
@@ -401,7 +318,6 @@ class CallPlayer:
         }
 
         if is_video:
-            # Lower resolution and FPS use less CPU and keep audio glitch-free.
             h = config.VIDEO_MAX_HEIGHT or 720
             if h <= 360:
                 w, fps = 640, 15
@@ -411,13 +327,12 @@ class CallPlayer:
                 w, fps = 1280, 25
             else:
                 w, fps = 1920, 30
-            kwargs["video_parameters"] = types.raw.VideoParameters(  # pyright: ignore[reportAttributeAccessIssue]
+            kwargs["video_parameters"] = types.raw.VideoParameters(
                 width=w, height=h, frame_rate=fps,
             )
 
         stream = types.MediaStream(**kwargs)
 
-        # Pre-build Now Playing text/keyboard before starting stream
         media.time = seek_time if seek_time else 1
         ui_text, ui_keyboard = (
             self._build_now_playing_ui(chat_id, media, _lang)
@@ -425,9 +340,6 @@ class CallPlayer:
             else (None, None)
         )
 
-        # Only clear ghost streams on a cold start (when not already active in this VC).
-        # When already in the VC (track transition, seek, or loop), switching streams
-        # in-place avoids tearing down WebRTC and eliminates startup choppiness.
         already_in_call = await db.get_call(chat_id)
         if not already_in_call:
             try:
@@ -466,7 +378,6 @@ class CallPlayer:
                         raise
                     raise
                 except TransportParseException:
-                    # WebRTC transport negotiation failed, reset call and retry
                     if attempt < max_retries - 1:
                         logger.debug(
                             f"Transport not found for {chat_id}, retrying... (attempt {attempt + 1}/{max_retries})"
@@ -496,8 +407,6 @@ class CallPlayer:
 
             if not seek_time:
                 await db.add_call(chat_id)
-
-                # Brief settle so initial audio packets flow smoothly before Telegram photo upload
                 await asyncio.sleep(0.4)
 
                 if message:
@@ -574,7 +483,6 @@ class CallPlayer:
                     pass
             await self.controller._queue._play_next_impl(chat_id)
         except TransportParseException:
-            # all retries failed, so the voice chat is probably gone
             logger.warning(f"Transport not found for {chat_id} after retries, stopping.")
             await self.controller._controls._stop_impl(chat_id)
             if message:
@@ -591,8 +499,7 @@ class CallPlayer:
                     pass
         except TimeoutError as e:
             error_msg = str(e)
-            logger.warning(
-                f"⏱️ Timeout joining voice chat {chat_id}: {error_msg}")
+            logger.warning(f"⏱️ Timeout joining voice chat {chat_id}: {error_msg}")
             await self.controller._controls._stop_impl(chat_id)
             if message:
                 try:
@@ -605,28 +512,13 @@ class CallPlayer:
             await asyncio.sleep(2)
             await self.controller._queue._play_next_impl(chat_id)
         except Exception as e:
-            logger.error(
-                f"Unexpected error in play_media for {chat_id}: {e}", exc_info=True)
+            logger.error(f"Unexpected error in play_media for {chat_id}: {e}", exc_info=True)
             await self.controller._controls._stop_impl(chat_id)
             if message:
                 try:
                     await message.edit_text(f"❌ Playback error: {str(e)[:100]}")
                 except Exception:
                     pass
-
-
-# ---- controls ----
-"""
-# ==============================================================================
-# controls.py - Calls Playback Controls
-# ==============================================================================
-# Manages playback controls for PyTgCalls:
-# - Pause, Resume, Stop
-# - Seek stream functionality
-# ==============================================================================
-"""
-
-
 class CallControls:
     def __init__(self, controller):
         self.controller = controller
@@ -642,8 +534,7 @@ class CallControls:
                 await db.playing(chat_id, paused=False)
                 await db.remove_call(chat_id)
                 queue.clear(chat_id)
-                logger.warning(
-                    f"Pause requested but assistant not in call for {chat_id}, syncing state")
+                logger.warning(f"Pause requested but assistant not in call for {chat_id}, syncing state")
                 return False
             except Exception as e:
                 await db.playing(chat_id, paused=False)
@@ -661,8 +552,7 @@ class CallControls:
                 await db.playing(chat_id, paused=False)
                 await db.remove_call(chat_id)
                 queue.clear(chat_id)
-                logger.warning(
-                    f"Resume requested but assistant not in call for {chat_id}, syncing state")
+                logger.warning(f"Resume requested but assistant not in call for {chat_id}, syncing state")
                 return False
             except Exception as e:
                 logger.error(f"Resume failed for {chat_id}: {e}")
@@ -678,7 +568,7 @@ class CallControls:
 
         try:
             queue.clear(chat_id)
-            db.effects.pop(chat_id, None)   # Clear Studio/Karaoke effects with stream
+            db.effects.pop(chat_id, None)
             await db.remove_call(chat_id)
         except Exception as e:
             logger.warning(f"Error clearing queue/call for {chat_id}: {e}")
@@ -688,13 +578,10 @@ class CallControls:
 
         try:
             await client.leave_call(chat_id, close=False)
-            # Small delay to let group call state stabilize after leaving
             await asyncio.sleep(0.5)
         except (ConnectionNotFound, exceptions.NotInCallError):
-            # the userbot is already out of the call
             pass
         except Exception as e:
-            # unexpected errors
             error_msg = str(e).lower()
             if not any(ignore in error_msg for ignore in [
                 "not in a call",
@@ -702,12 +589,11 @@ class CallControls:
                 "groupcall_forbidden",
                 "no active group call",
                 "call was already stopped",
-                "call already disconnected"
+                "call already disconnected",
             ]):
                 logger.warning(f"Error leaving call for {chat_id}: {e}")
 
     async def seek_stream(self, chat_id: int, seconds: int) -> bool:
-        """seek to a position in the current stream"""
         seconds = max(0, seconds)
         async with self.controller.get_lock(chat_id):
             try:
@@ -736,20 +622,6 @@ class CallControls:
             except Exception as e:
                 logger.warning(f"Seek stream failed for {chat_id}: {e}")
                 return False
-
-
-# ---- queue ----
-"""
-# ==============================================================================
-# queue.py - Calls Queue and Transition Manager
-# ==============================================================================
-# Handles playback transitions and queue management:
-# - Fetches direct stream URLs instead of downloading local files
-# - Plays the next track when current ends
-# - Handles loop mode logic
-# - Lazily auto-fetches large Spotify playlists in the background
-# ==============================================================================
-"""
 
 
 class CallQueue:
@@ -813,13 +685,11 @@ class CallQueue:
                         msg = await app.send_message(chat_id=chat_id, text=_lang["play_again"])
                         await self.controller._player._play_media_impl(chat_id, msg, media)
                     except errors.ChannelPrivate:
-                        logger.warning(
-                            f"Bot removed from {chat_id}, cleaning up")
+                        logger.warning(f"Bot removed from {chat_id}, cleaning up")
                         try:
                             await self.controller._controls._stop_impl(chat_id)
                         except (AttributeError, Exception) as leave_ex:
-                            logger.debug(
-                                f"Could not leave call for {chat_id}: {leave_ex}")
+                            logger.debug(f"Could not leave call for {chat_id}: {leave_ex}")
                         await db.rm_chat(chat_id)
                     return
 
@@ -830,7 +700,6 @@ class CallQueue:
                 media = queue.get_current(chat_id)
 
             if not media and loop_mode == 10:
-                # the queue is empty now; the played tracks are in history
                 queue.requeue_history(chat_id)
                 all_items = queue.get_all(chat_id)
                 if all_items:
@@ -838,7 +707,7 @@ class CallQueue:
                     try:
                         msg = await app.send_message(chat_id=chat_id, text="🔁 Looping queue...")
                         if not first_track.file_path:
-                            is_live = getattr(first_track, 'is_live', False)
+                            is_live = getattr(first_track, "is_live", False)
                             lock = self.controller.get_lock(chat_id)
                             current_session = self.controller._session_gen.get(chat_id, 0)
                             lock.release()
@@ -846,7 +715,7 @@ class CallQueue:
                                 first_track.file_path = await yt.stream_url(
                                     first_track.id,
                                     is_live=is_live,
-                                    video=getattr(first_track, 'video', False),
+                                    video=getattr(first_track, "video", False),
                                 )
                             finally:
                                 await lock.acquire()
@@ -860,13 +729,11 @@ class CallQueue:
                         first_track.message_id = msg.id
                         await self.controller._player._play_media_impl(chat_id, msg, first_track)
                     except errors.ChannelPrivate:
-                        logger.warning(
-                            f"Bot removed from {chat_id}, cleaning up")
+                        logger.warning(f"Bot removed from {chat_id}, cleaning up")
                         await self.controller._controls._stop_impl(chat_id)
                         await db.rm_chat(chat_id)
                     return
 
-            # Keep old "Now Playing" message in group, only remove inline controls
             try:
                 if not is_previous and last_media and getattr(last_media, "message_id", 0):
                     await app.edit_message_reply_markup(
@@ -876,7 +743,6 @@ class CallQueue:
             except Exception as e:
                 logger.debug(f"Could not clear old controls in {chat_id}: {e}")
 
-            # RADIO: resume radio from live position if queue ends
             if not media and not is_previous:
                 try:
                     from IstkharMusic.plugins.utilities.radio import radio_resume
@@ -885,7 +751,6 @@ class CallQueue:
                 except Exception as ex:
                     logger.debug(f"Radio hook skipped in {chat_id}: {ex}")
 
-            # AUTOPLAY: fetch next track automatically when queue ends
             if not media and not is_previous and await db.get_autoplay(chat_id):
                 try:
                     from IstkharMusic.helpers._autoplay import autoplay
@@ -903,18 +768,17 @@ class CallQueue:
                         await app.send_message(
                             chat_id=chat_id,
                             text=_lang.get(
-                                "queue_end_message", "✅ Queue finished. Stream ended automatically.")
+                                "queue_end_message", "✅ Queue finished. Stream ended automatically."
+                            ),
                         )
                     except Exception as e:
-                        logger.debug(
-                            f"Could not send queue_end message in {chat_id}: {e}")
+                        logger.debug(f"Could not send queue_end message in {chat_id}: {e}")
                 return await self.controller._controls._stop_impl(chat_id)
 
             _lang = await lang.get_lang(chat_id)
 
             if not re.fullmatch(r"[A-Za-z0-9_-]{11}", media.id) or not getattr(media, "thumbnail", None):
                 try:
-                    # use YouTube Music search for spotify tracks, regular YT for everything else
                     is_spotify_track = getattr(media, "playlist_type", None) in ("playlist", "album", "artist")
                     resolved = await yt.search(media.id, 0, music=is_spotify_track)
                     if resolved:
@@ -928,7 +792,7 @@ class CallQueue:
                     pass
 
             if not media.file_path:
-                is_live = getattr(media, 'is_live', False)
+                is_live = getattr(media, "is_live", False)
                 lock = self.controller.get_lock(chat_id)
                 current_session = self.controller._session_gen.get(chat_id, 0)
                 lock.release()
@@ -936,7 +800,7 @@ class CallQueue:
                     media.file_path = await yt.stream_url(
                         media.id,
                         is_live=is_live,
-                        video=getattr(media, 'video', False),
+                        video=getattr(media, "video", False),
                     )
                 finally:
                     await lock.acquire()
@@ -950,7 +814,8 @@ class CallQueue:
                 if not media.file_path:
                     if len(queue.get_queue(chat_id)) > 1:
                         logger.warning(
-                            f"Skipping unplayable track '{getattr(media, 'title', 'unknown')}' in {chat_id}")
+                            f"Skipping unplayable track '{getattr(media, 'title', 'unknown')}' in {chat_id}"
+                        )
                         return await self._play_next_impl(chat_id)
                     await self.controller._controls._stop_impl(chat_id)
                     try:
@@ -965,9 +830,9 @@ class CallQueue:
             try:
                 msg = await app.send_message(chat_id=chat_id, text=_lang["play_next"])
             except errors.FloodWait as fw:
-                # keep playback running even if the status message hits FloodWait
                 logger.warning(
-                    f"FloodWait in play_next for {chat_id}: skipping status message ({fw.value}s)")
+                    f"FloodWait in play_next for {chat_id}: skipping status message ({fw.value}s)"
+                )
                 msg = None
             except errors.ChannelPrivate:
                 logger.warning(f"Bot removed from {chat_id}, cleaning up")
@@ -975,19 +840,16 @@ class CallQueue:
                 await db.rm_chat(chat_id)
                 return
             except Exception as e:
-                logger.error(
-                    f"Failed to send play_next message for {chat_id}: {e}")
+                logger.error(f"Failed to send play_next message for {chat_id}: {e}")
                 msg = None
 
             media.message_id = msg.id if msg else 0
             if msg:
                 await self.controller._player._play_media_impl(chat_id, msg, media)
             else:
-                logger.info(
-                    f"Playing next track for {chat_id} without message update")
+                logger.info(f"Playing next track for {chat_id} without message update")
                 await self.controller._player._play_media_impl(chat_id, None, media)
 
-            # Autoload next playlist batch in background when reaching track 28 (up to PLAYLIST_MAX)
             pl_url = getattr(media, "playlist_url", None)
             pl_idx = getattr(media, "playlist_index", 0)
             pl_limit = getattr(config, "PLAYLIST_LIMIT", 30)
@@ -1007,8 +869,7 @@ class CallQueue:
                         )
                     )
         except Exception as e:
-            logger.error(
-                f"Error in play_next for {chat_id}: {e}", exc_info=True)
+            logger.error(f"Error in play_next for {chat_id}: {e}", exc_info=True)
             try:
                 await self.controller._controls._stop_impl(chat_id)
             except Exception:
