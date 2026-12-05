@@ -1,12 +1,3 @@
-# ==============================================================================
-# start.py - /start, /help, /settings
-# ==============================================================================
-# /start : 4 chhote messages -> (chauthe "Waiting..." ko delete karke dust effect)
-#          -> photo wala main start message.
-# /help  : Command Index (photo + green button grid). Buttons edit the SAME message.
-# Har command ka user message pehle delete hota hai, uske baad feature chalta hai.
-# ==============================================================================
-
 import asyncio
 
 from pyrogram import enums, filters, types
@@ -14,6 +5,7 @@ from pyrogram import enums, filters, types
 from IstkharMusic import app, config, db, lang
 from IstkharMusic.helpers import buttons, utils
 from IstkharMusic.helpers._helpui import index_text
+
 
 # Startup animation: EK hi message, jo edit hokar ye 4 lines ek-ek karke dikhata hai,
 # phir main start message aate hi delete ho jata hai. (text/delay yahin se badlo)
@@ -35,21 +27,21 @@ BOT_NAME = "KAVYA MUSIC"
 
 
 def start_caption(user: types.User | None) -> str:
-    name = BOT_NAME
     who = user.mention if user else "there"
-    text = (
-        f"<b>{name}</b>\n"
-        f"<i>Personal audio console</i>\n\n"
-        f"Welcome, {who}. <b>{name}</b> brings your group clear audio, smart "
-        f"queues, and effortless voice-chat playback.\n\n"
-        f"<b>READY TO PLAY</b> · Send /play in your group."
+    dev_name = "𝐀𝐥𝐞𝐱𝐱"
+    dev = (
+        f'<a href="{config.DEV_LINK}">{dev_name}</a>'
+        if config.DEV_LINK else dev_name
     )
-    if config.DEV_NAME:
-        dev = (
-            f'<a href="{config.DEV_LINK}">{config.DEV_NAME}</a>'
-            if config.DEV_LINK else config.DEV_NAME
-        )
-        text += f"\n\n<b>Developer:</b> {dev}"
+    text = (
+        f"╭───────────────────▣\n"
+        f"│ ❍ ʜᴇʏ {who} •\n"
+        f"│ ❍ ɪ ᴀᴍ <b>˹ {BOT_NAME} ˼ ♪</b> •\n"
+        f"├───────────────────▣\n"
+        f"│ ❍ ʙᴇsᴛ ǫᴜᴀʟɪᴛʏ ғᴇᴀᴛᴜʀᴇs •\n"
+        f"│ ❍ ᴍᴀᴅᴇ ʙʏ...{dev} 🧿 •\n"
+        f"╰───────────────────▣"
+    )
     return text
 
 
@@ -113,7 +105,7 @@ async def start(_, message: types.Message):
         message, start_caption(message.from_user), buttons.start_key(message.lang, private)
     )
     if intro:
-        await _delete(intro)          # main message aate hi animation wala message gayab
+        await _delete(intro)  # main message aate hi animation wala message gayab
 
     # naya private user -> database + LOG_GROUP me log
     if private and not await db.is_user(message.from_user.id):
