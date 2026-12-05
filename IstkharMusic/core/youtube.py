@@ -1,6 +1,7 @@
 import os
 import re
 import glob
+import json
 import importlib
 import yt_dlp
 import random
@@ -567,7 +568,16 @@ class YouTube:
                 ) as response:
                     if response.status != 200:
                         return None, None
-                    data = await response.json(content_type=None)
+                    ctype = (response.headers.get("Content-Type") or "").lower()
+                    if "json" not in ctype:
+                        chunk = await response.content.read(512)
+                        if not chunk.lstrip().startswith((b"{", b"[")):
+                            final_url = str(response.url)
+                            return (final_url, final_url) if video else (final_url, None)
+                        rest = await response.content.read()
+                        data = json.loads((chunk + rest).decode("utf-8", errors="ignore"))
+                    else:
+                        data = await response.json(content_type=None)
         except Exception as error:
             logger.warning("API stream request failed for %s: %s", vid, error)
             return None, None
