@@ -1,9 +1,3 @@
-# ==============================================================================
-# youtube.py - YouTube Integration
-# ==============================================================================
-# Track search, DIRECT STREAMING (koi download nahi), autoplay aur cookies.
-# ==============================================================================
-
 import os
 import re
 import glob
@@ -16,13 +10,17 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Optional, Union
 
+from pyrogram import enums, types
+from py_yt import Playlist, VideosSearch
+from IstkharMusic import config, logger
+from IstkharMusic.helpers import Track, utils
+from IstkharMusic.helpers import _taste
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
+API_URL = getattr(config, "API_URL", "https://api.shrutibots.in").rstrip("/")
+API_KEY = getattr(config, "API_KEY", "ShrutiBots8bZI7d9QPrIxVs4dlcvH")
 
-COOKIES_DIR = PROJECT_ROOT / "cookies"
-ROOT_COOKIE_FILE = COOKIES_DIR / "cookies.txt"
-
-# yt-dlp uses JavaScript runtimes for current YouTube extraction challenges.
 deno_path = os.path.expanduser("~\\.deno\\bin")
 if deno_path not in os.environ.get("PATH", "").split(os.pathsep):
     os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + deno_path
@@ -43,11 +41,6 @@ AUTOPLAY_BLOCKED_TITLE_TERMS = (
     "24/7", "sleep music", "study music", "white noise", "sound effects",
 )
 
-# ---- AUTOPLAY RULES (yahin se badlo) -----------------------------------------
-# Ab autoplay user ke gaane ka type/artist/country dekhkar milta-julta gaana bajata hai
-# (dimaag helpers/_taste.py me hai). Neeche ka 5 Hindi -> 5 Bengali chakra sirf tab
-# chalta hai jab abhi tak koi gaana nahi baja (bot restart ke baad).
-# Jo gaana baj chuka hai wo dobara nahi.
 AUTOPLAY_CYCLE = (("hindi", 5), ("bengali", 5))
 AUTOPLAY_LANG_QUERIES = {
     "hindi": (
@@ -61,9 +54,9 @@ AUTOPLAY_LANG_QUERIES = {
         "rabindra sangeet", "bengali folk songs", "bangla hit gaan", "bengali dance songs",
     ),
 }
-AUTOPLAY_MIN_SEC, AUTOPLAY_MAX_SEC = 90, 600      # asli gaane (na short, na mix)
+AUTOPLAY_MIN_SEC, AUTOPLAY_MAX_SEC = 90, 600
 AUTOPLAY_AVOID_LAST_ARTISTS = 3
-AUTOPLAY_MEMORY = 500                             # kitne bajay gaane yaad rakhe (per group)
+AUTOPLAY_MEMORY = 500
 AUTOPLAY_EXTRA_BLOCK = (
     "jukebox", "mashup", "1 hour", "reaction", "tutorial", "karaoke", "status",
     "shorts", "slowed", "reverb", "8d", "trailer", "teaser", "making of", "remix",
@@ -75,50 +68,20 @@ def _autoplay_norm(text: str) -> str:
 
 
 def _autoplay_song_key(title: str) -> str:
-    """Ek hi gaane ke alag upload pakadne ke liye: title ka mukhya hissa."""
     core = re.split(r"[|(\[\-–—:]", title or "", maxsplit=1)[0]
     core = re.sub(r"\b(full|video|song|songs|official|audio|lyrical|lyrics|hd|4k)\b", "", core.lower())
     return _autoplay_norm(core)[:40]
-# ------------------------------------------------------------------------------
-
-from pyrogram import enums, types
-from py_yt import Playlist, VideosSearch
-from IstkharMusic import config, logger
-from IstkharMusic.helpers import Track, utils
-from IstkharMusic.helpers import _taste
 
 
 def _youtube_extractor_args(player_clients=None):
     youtube_args = {}
     if player_clients:
         youtube_args["player_client"] = player_clients
-    # getattr se: ye naam har config me nahi hote. Seedha chhune par
-    # AttributeError aata tha aur stream URL milti hi nahi thi.
     use_po_token = getattr(config, "YTDLP_USE_PO_TOKEN", False)
     po_token = getattr(config, "YTDLP_PO_TOKEN", "")
     if use_po_token and po_token:
         youtube_args["po_token"] = [po_token]
     return {"youtube": youtube_args} if youtube_args else {}
-
-
-def _youtube_cookie_options():
-    browser = getattr(config, "COOKIES_FROM_BROWSER", "")
-    if browser:
-        return {"cookiesfrombrowser": (browser,)}
-
-    configured_path = Path(getattr(config, "COOKIES_PATH", "") or "")
-    candidates = []
-    if configured_path:
-        candidates.append(configured_path / "cookies.txt" if configured_path.is_dir() else configured_path)
-    candidates.extend([
-        COOKIES_DIR / "cookies.txt",
-        ROOT_COOKIE_FILE,
-        PROJECT_ROOT.parent / "cookies" / "cookies.txt",
-    ])
-    for candidate in candidates:
-        if candidate.is_file():
-            return {"cookiefile": str(candidate)}
-    return {}
 
 
 def _youtube_options(player_clients=None):
@@ -128,7 +91,6 @@ def _youtube_options(player_clients=None):
         "js_runtimes": {"deno": {}, "node": {}},
         "geo_bypass": True,
         "nocheckcertificate": True,
-        **_youtube_cookie_options(),
     }
     extractor_args = _youtube_extractor_args(player_clients)
     if extractor_args:
@@ -138,41 +100,36 @@ def _youtube_options(player_clients=None):
 
 class YouTube:
     def __init__(self):
-        self.base = "https://www.youtube.com/watch?v="  # Base YouTube URL
-        self.cookies = []  # List of available cookie files
-        self.checked = False  # Whether cookies directory has been checked
-        self.warned = False  # Whether missing cookies warning has been shown
+        self.base = "https://www.youtube.com/watch?v="
+        self.api_url = API_URL
+        self.api_key = API_KEY
 
-        # Match YouTube URLs
         self.regex = re.compile(
             r"(https?://)?(www\.|m\.|music\.)?"
             r"(youtube\.com/(watch\?v=|shorts/|live/|embed/|playlist\?list=)|youtu\.be/)"
             r"([A-Za-z0-9_-]{11}|PL[A-Za-z0-9_-]+)([&?][^\s]*)?"
         )
 
-        # Direct stream URL pehchanne ke liye (m3u8/mpd/ts ya /stream//live/ wale)
         self._stream_regex = re.compile(
             r"https?://[^\s]+\.(?:m3u8|mpd|ts)(\?[^\s]*)?"
             r"|https?://[^\s]*/(?:stream|live|hls|dash)[^\s]*",
             re.IGNORECASE,
         )
 
-        # Cache results for 10 mins
-        self.search_cache = {}  # {"query_video": (result, timestamp)}
-        # (video_id, video) -> (direct_url, timestamp). URL kuch ghante me expire hoti hai
+        self.search_cache = {}
         self._stream_cache: dict[tuple, tuple] = {}
-        self.cache_time = {}  # Deprecated, using tuple in search_cache instead
+        self.cache_time = {}
         self._autoplay_history: dict[int, list[str]] = {}
-        self._autoplay_keys: dict[int, list[str]] = {}     # bajay gaano ke title-keys
-        self._autoplay_artists: dict[int, list[str]] = {}  # pichhle artists/channels
-        self._autoplay_pos: dict[int, int] = {}            # Hindi/Bengali chakra ki ginti
-        self._autoplay_seeds: dict[int, list] = {}         # user ke pichhle 3 gaano ka mood (Taste)
-        self._full_titles: dict[str, tuple] = {}           # video id -> (poora title, channel)
+        self._autoplay_keys: dict[int, list[str]] = {}
+        self._autoplay_artists: dict[int, list[str]] = {}
+        self._autoplay_pos: dict[int, int] = {}
+        self._autoplay_seeds: dict[int, list] = {}
+        self._full_titles: dict[str, tuple] = {}
 
-        # Ek saath kitne stream URL nikale ja sakte hain
         self._download_semaphore = asyncio.Semaphore(5)
         self._max_video_height = getattr(config, "VIDEO_MAX_HEIGHT", 1080)
         self._spotify = None
+        self._spotify_credentials = None
 
     @staticmethod
     def _is_autoplay_song(item: dict) -> bool:
@@ -206,7 +163,6 @@ class YouTube:
             del artists[:-AUTOPLAY_AVOID_LAST_ARTISTS]
 
     def _note_title(self, vid, title, channel) -> None:
-        """Track ka title 25 akshar me kat jata hai; mood pehchanne ke liye poora yaad rakho."""
         if not vid or not title:
             return
         if len(self._full_titles) > 3000:
@@ -255,29 +211,27 @@ class YouTube:
         if _taste.is_blocked(item.get("title"), allow, AUTOPLAY_BLOCKED_TITLE_TERMS, AUTOPLAY_EXTRA_BLOCK):
             return False
         if item["id"] in self._autoplay_history.get(chat_id, []):
-            return False                                   # yahi video pehle baj chuka
+            return False
         key = _autoplay_song_key(item.get("title"))
         if key and key in self._autoplay_keys.get(chat_id, []):
-            return False                                   # same gaana, dusra upload
+            return False
         if need:
             want = _autoplay_norm(need)
             if want and want not in _autoplay_norm(f"{item.get('title')} {item.get('channel')}"):
-                return False                               # wo artist hi hona chahiye
+                return False
         if not ignore_artist:
             artist = _autoplay_norm(item.get("channel"))
             if artist and artist in self._autoplay_artists.get(chat_id, []):
-                return False                               # pichhle artists se alag
+                return False
         return True
 
     async def _autoplay_pick(self, chat_id: int, m_id: int = 0, exclude_id: str | None = None,
                              last_title: str | None = None, last_artist: str | None = None,
                              video: bool = False, last_user: str | None = None) -> Track | None:
-        """User ke gaane ka type/artist/country dekhkar milta-julta gaana. Koi gaana dobara nahi."""
         full_title, full_artist = self._full_titles.get(exclude_id or "", (last_title or "", last_artist or ""))
         full_title, full_artist = full_title or last_title or "", full_artist or last_artist or ""
         if exclude_id or last_title:
             self._remember_autoplay_track(chat_id, exclude_id or "", full_title, full_artist)
-        # user ka lagaya gaana naya mood hai; autoplay ka apna gaana mood nahi badalta
         if (full_title or full_artist) and last_user != "Autoplay":
             self._taste_note(chat_id, full_title, full_artist)
 
@@ -338,7 +292,6 @@ class YouTube:
             )
         logger.warning(f"Autoplay: no new [{label}] song found for chat {chat_id}")
         return None
-
     def _watch_url(self, video_id: str) -> str:
         return f"{self.base}{video_id}"
 
@@ -438,61 +391,6 @@ class YouTube:
         candidates = [path for path in candidates if Path(path).suffix.lower() in allowed]
         return max(candidates, key=os.path.getsize) if candidates else None
 
-    def get_cookies(self) -> str | None:
-        for cookie_path in reversed(self.cookies):
-            if os.path.isfile(cookie_path):
-                return cookie_path
-
-        configured_path = Path(getattr(config, "COOKIES_PATH", ""))
-        candidates = [
-            configured_path / "cookies.txt" if configured_path.is_dir() else configured_path,
-            COOKIES_DIR / "cookies.txt",
-            ROOT_COOKIE_FILE,
-            PROJECT_ROOT.parent / "cookies" / "cookies.txt",
-        ]
-        for candidate in candidates:
-            if candidate.is_file():
-                return str(candidate)
-        return None
-
-    def _cookie_options(self) -> dict:
-        browser = getattr(config, "COOKIES_FROM_BROWSER", "")
-        if browser:
-            return {"cookiesfrombrowser": (browser,)}
-        cookie_file = self.get_cookies()
-        return {"cookiefile": cookie_file} if cookie_file else {}
-
-    def _cookie_option_candidates(self) -> list[dict]:
-        browser = getattr(config, "COOKIES_FROM_BROWSER", "")
-        if browser:
-            return [{"cookiesfrombrowser": (browser,)}]
-
-        cookie_files = []
-        for path in self.cookies:
-            if os.path.isfile(path) and path not in cookie_files:
-                cookie_files.append(path)
-
-        configured_cookie = self.get_cookies()
-        if configured_cookie and configured_cookie not in cookie_files:
-            cookie_files.append(configured_cookie)
-
-        configured_path = Path(getattr(config, "COOKIES_PATH", "") or "")
-        local_roots = [configured_path, COOKIES_DIR, PROJECT_ROOT.parent / "cookies"]
-        for root in local_roots:
-            if root.is_dir():
-                for pattern in ("cookies*.txt", "*.cookies.txt"):
-                    for path in sorted(root.glob(pattern), key=lambda item: item.name.lower()):
-                        resolved = str(path)
-                        if path.is_file() and resolved not in cookie_files:
-                            cookie_files.append(resolved)
-
-        return [{"cookiefile": path} for path in cookie_files] or [{}]
-
-    @staticmethod
-    def _is_cookie_auth_error(error: Exception) -> bool:
-        message = str(error).lower()
-        return "sign in" in message or "cookie" in message or "authentication" in message
-
     @staticmethod
     def _is_transient_network_error(error: Exception) -> bool:
         message = str(error).lower()
@@ -524,8 +422,6 @@ class YouTube:
         return match.group(0).rstrip(".,)") if match else None
 
     async def search(self, query: str, m_id: int, music: bool = False) -> Track | None:
-        # `music` abhi istemaal nahi hota; call_manager isse bhejta hai, isliye
-        # yahan liya jata hai taki TypeError na aaye.
         cache_key = query
         current_time = asyncio.get_running_loop().time()
         if self.is_external_url(query):
@@ -582,7 +478,6 @@ class YouTube:
         m_id: int = 0,
         exclude_id: str | None = None,
     ) -> Track | None:
-        """Autoplay: user ke gaane jaisa, koi gaana dobara nahi."""
         try:
             return await self._autoplay_pick(chat_id, m_id, exclude_id=exclude_id)
         except Exception as error:
@@ -597,15 +492,13 @@ class YouTube:
         video: bool = False,
         chat_id: int | None = None,
     ) -> Track | None:
-        """Autoplay ka agla gaana. Pehle ye current gaane ka naam search karta tha,
-        isliye wahi gaana (dusra upload) baar-baar aata tha. Ab aapke rules lagte hain."""
         try:
             return await self._autoplay_pick(
                 chat_id if chat_id is not None else 0, m_id,
                 exclude_id=video_id, last_title=parent_title, video=video,
             )
         except Exception as e:
-            logger.warning(f"⚠️ Autoplay next-song failed for '{video_id}': {e}")
+            logger.warning(f"Autoplay next-song failed for '{video_id}': {e}")
             return None
 
     async def playlist(self, limit: int, user: str, url: str) -> list[Track]:
@@ -613,20 +506,16 @@ class YouTube:
             plist = await Playlist.get(url)
             tracks = []
 
-            # Check for videos
             if not plist or "videos" not in plist or not plist["videos"]:
                 return []
 
             for data in plist["videos"][:limit]:
                 try:
-                    # Get thumbnail
                     thumbnails = data.get("thumbnails", [])
                     thumbnail_url = ""
                     if thumbnails and len(thumbnails) > 0:
-                        thumbnail_url = thumbnails[-1].get(
-                            "url", "").split("?")[0]
+                        thumbnail_url = thumbnails[-1].get("url", "").split("?")[0]
 
-                    # Get link
                     link = data.get("link", "")
                     if "&list=" in link:
                         link = link.split("&list=")[0]
@@ -636,8 +525,7 @@ class YouTube:
                         id=data.get("id", ""),
                         channel_name=data.get("channel", {}).get("name", ""),
                         duration=data.get("duration", "0:00"),
-                        duration_sec=utils.to_seconds(
-                            data.get("duration", "0:00")),
+                        duration_sec=utils.to_seconds(data.get("duration", "0:00")),
                         title=(data.get("title", "Unknown")[:25]),
                         thumbnail=thumbnail_url,
                         url=link,
@@ -645,52 +533,77 @@ class YouTube:
                         view_count="",
                     )
                     tracks.append(track)
-                except Exception as e:
-                    # Skip broken tracks
+                except Exception:
                     continue
 
             return tracks
-        except KeyError as e:
-            # YouTube API changed
-            raise Exception(
-                f"Failed to parse playlist. YouTube may have changed their structure.")
-        except Exception as e:
-            # Re-raise
+        except KeyError:
+            raise Exception("Failed to parse playlist. YouTube may have changed their structure.")
+        except Exception:
             raise
-
-    # ---- DIRECT STREAMING (koi download nahi) --------------------------------
-    # Gaana disk par nahi aata. yt-dlp se seedha media ka URL nikalte hain aur
-    # wahi pytgcalls/ffmpeg ko de dete hain - ffmpeg use network se padhta hai.
-
-    STREAM_CACHE_SECONDS = 900      # nikali hui URL itni der dobara kaam me aa sakti hai
-    STREAM_TIMEOUT = 30             # yt-dlp ko itne second se zyada nahi dete
+    STREAM_CACHE_SECONDS = 900
+    STREAM_TIMEOUT = 30
 
     def is_direct_stream(self, url: str) -> bool:
-        """URL pehle se hi seedha stream hai (m3u8/mpd/ts ya /stream//live/ wala)?"""
         if not url or self.valid(url):
             return False
         return bool(self._stream_regex.match(url))
 
+    async def _fetch_api_stream(self, video_id: str, video: bool = False) -> tuple[Optional[str], Optional[str]]:
+        if not self.api_url or not self.api_key:
+            return None, None
+        vid = self.video_id(video_id) or video_id
+        media_type = "video" if video else "audio"
+        endpoint = f"{self.api_url}/download"
+        params = {"url": vid, "type": media_type, "api_key": self.api_key}
+        headers = {"X-API-Key": self.api_key}
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(
+                    endpoint,
+                    params=params,
+                    headers=headers,
+                    timeout=aiohttp.ClientTimeout(total=20),
+                ) as response:
+                    if response.status != 200:
+                        return None, None
+                    data = await response.json(content_type=None)
+        except Exception as error:
+            logger.warning("API stream request failed for %s: %s", vid, error)
+            return None, None
+
+        if not isinstance(data, dict):
+            return None, None
+
+        token = data.get("download_token") or data.get("token")
+        if token:
+            stream_link = f"{self.api_url}/stream/{vid}?type={media_type}&token={token}"
+            return (stream_link, stream_link) if video else (stream_link, None)
+
+        nested = data.get("data") if isinstance(data.get("data"), dict) else data
+        direct = (
+            nested.get("stream_url")
+            or nested.get("download_url")
+            or nested.get("url")
+            or nested.get("link")
+            or nested.get("media_url")
+        )
+        if direct:
+            audio_link = nested.get("audio_url") or (direct if video else None)
+            return direct, audio_link
+        return None, None
+
     async def stream_url(self, video_id: str, is_live: bool = False,
                          video: bool = False) -> Optional[str]:
-        """Bajane wali media URL. Kuch bhi download nahi hota."""
         media_url, _audio_url = await self.stream_pair(video_id, is_live, video)
         return media_url
 
     async def stream_pair(self, video_id: str, is_live: bool = False,
                           video: bool = False) -> tuple[Optional[str], Optional[str]]:
-        """(media_url, audio_url) lautata hai.
-
-        YouTube zyadatar video ki AWAAZ AUR TASVEER ALAG-ALAG rakhta hai - dono
-        ek saath wali file sirf 360p tak milti hai. Isliye video ke liye donon
-        URL alag-alag nikal kar pytgcalls ko media_path + audio_path me di jati
-        hain. Isse quality 360p me nahi phansti aur awaaz bhi aati hai.
-        Audio-only me audio_url None rehta hai.
-        """
         if not video_id:
             return None, None
         if self.is_direct_stream(video_id):
-            return video_id, None                # pehle se hi stream link hai
+            return video_id, None
 
         target = (self._watch_url(video_id)
                   if re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id) else video_id)
@@ -702,18 +615,22 @@ class YouTube:
             if cached and now - cached[1] < self.STREAM_CACHE_SECONDS:
                 return cached[0]
 
+        pair: tuple[Optional[str], Optional[str]] = (None, None)
         async with self._download_semaphore:
-            try:
-                pair = await asyncio.wait_for(
-                    asyncio.to_thread(self._extract_stream_sync, target, is_live, video),
-                    timeout=self.STREAM_TIMEOUT,
-                )
-            except asyncio.TimeoutError:
-                logger.warning("Stream URL timed out for %s", video_id)
-                return None, None
-            except Exception as error:
-                logger.warning("Stream URL failed for %s: %s", video_id, error)
-                return None, None
+            if not is_live:
+                pair = await self._fetch_api_stream(video_id, video=video)
+            if not pair or not pair[0]:
+                try:
+                    pair = await asyncio.wait_for(
+                        asyncio.to_thread(self._extract_stream_sync, target, is_live, video),
+                        timeout=self.STREAM_TIMEOUT,
+                    )
+                except asyncio.TimeoutError:
+                    logger.warning("Stream URL timed out for %s", video_id)
+                    return None, None
+                except Exception as error:
+                    logger.warning("Stream URL failed for %s: %s", video_id, error)
+                    return None, None
 
         if pair and pair[0] and not is_live:
             self._stream_cache[key] = (pair, now)
@@ -725,23 +642,10 @@ class YouTube:
 
     def _extract_stream_sync(self, target_url: str, is_live: bool = False,
                              video: bool = False) -> tuple[Optional[str], Optional[str]]:
-        """yt-dlp se media URL nikalo.
-
-        Cookies / po_token / geo_bypass yahan ZAROORI hain: inke bina YouTube
-        VPS ke IP se aksar mana kar deta hai ("Sign in to confirm you're not a bot").
-        Pehle aam options se koshish, phir har mile hue cookie file ke saath.
-        """
         base = {"noplaylist": True, "skip_download": True}
         if not video:
-            # Audio me Opus (format 251, 48 kHz) pehle - AAC 128k se behtar
             base["format"] = "bestaudio[acodec=opus]/bestaudio/best"
-        # Video me koi format shart NAHI. Shart lagane par yt-dlp
-        # "Requested format is not available" de deta hai, kyunki awaaz+tasveer
-        # ek saath wali file aksar hoti hi nahi. Saari formats lekar hum khud chunte hain.
 
-        # Koshish ke raste: har player client x har cookie file.
-        # YTDLP_PLAYER_CLIENTS config me daalo (jaise "android,web") to YouTube ke
-        # mana karne par dusre client se bhi koshish hogi. Khali chhodo to aaj jaisa.
         client_sets: list = [None]
         configured = getattr(config, "YTDLP_PLAYER_CLIENTS", None) or []
         if isinstance(configured, str):
@@ -750,17 +654,14 @@ class YouTube:
 
         option_sets: list[dict] = []
         for clients in client_sets:
-            for cookie_opts in self._cookie_option_candidates():
-                merged = dict(_youtube_options(clients))
-                merged.update(cookie_opts)
-                if merged not in option_sets:
-                    option_sets.append(merged)
+            merged = dict(_youtube_options(clients))
+            if merged not in option_sets:
+                option_sets.append(merged)
         if not option_sets:
             option_sets = [dict(_youtube_options())]
 
         last_error = None
         for opts in option_sets:
-            # Network ki pal bhar ki gadbad par usi raste se ek baar aur koshish
             for attempt in range(2):
                 try:
                     with yt_dlp.YoutubeDL({**opts, **base}) as ydl:
@@ -768,19 +669,16 @@ class YouTube:
                 except Exception as error:
                     last_error = error
                     if attempt == 0 and self._is_transient_network_error(error):
-                        continue          # wahi raste se dobara
+                        continue
                     info = None
                     break
                 pair = self._pick_formats(info, video)
                 if pair[0]:
                     return pair
-                break                      # jawab to aaya par URL nahi - agla rasta
+                break
 
-            if last_error and not (
-                self._is_cookie_auth_error(last_error)
-                or self._is_transient_network_error(last_error)
-            ):
-                break                      # asli gadbad - aur raste aazmane ka fayda nahi
+            if last_error and not self._is_transient_network_error(last_error):
+                break
 
         if last_error:
             logger.debug("yt-dlp stream extraction failed: %s", last_error)
@@ -788,7 +686,6 @@ class YouTube:
 
     def _pick_formats(self, info: dict | None,
                       video: bool) -> tuple[Optional[str], Optional[str]]:
-        """info me se (media_url, audio_url) chuno."""
         if not info:
             return None, None
 
@@ -802,7 +699,6 @@ class YouTube:
         def has_video(f) -> bool:
             return bool(f.get("vcodec")) and f.get("vcodec") != "none"
 
-        # Sabse acchi awaaz: Opus pehle (48 kHz), phir sabse zyada bitrate
         audio_only = [f for f in formats if has_audio(f) and not has_video(f)]
         audio_only.sort(key=lambda f: (
             str(f.get("acodec") or "").startswith("opus"), f.get("abr") or 0))
@@ -817,19 +713,16 @@ class YouTube:
         cap = self._max_video_height or 1080
         fits = lambda f: (f.get("height") or 0) <= cap
 
-        # Pehli pasand: alag tasveer + alag awaaz (quality 360p me nahi phansti)
         video_only = [f for f in formats if has_video(f) and not has_audio(f) and fits(f)]
         video_only.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0))
         if video_only and best_audio:
             return video_only[-1]["url"], best_audio
 
-        # Dusri pasand: dono ek hi file me (aksar 360p)
         combined = [f for f in formats if has_video(f) and has_audio(f) and fits(f)]
         combined.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0))
         if combined:
             return combined[-1]["url"], combined[-1]["url"]
 
-        # Aakhri sahara: jo tasveer mile wahi, awaaz jo mili wo
         any_video = [f for f in formats if has_video(f)]
         if any_video:
             any_video.sort(key=lambda f: (f.get("height") or 0, f.get("tbr") or 0))
@@ -838,7 +731,4 @@ class YouTube:
 
     async def download(self, video_id: str, is_live: bool = False,
                        video: bool = False) -> Optional[str]:
-        """Purana naam, naya kaam: ab ye bhi stream URL hi lautata hai.
-        Kuch download nahi hota. Project me kai jagah yt.download() likha hai,
-        isliye naam rakha gaya hai taki wo code bina badle chalta rahe."""
         return await self.stream_url(video_id, is_live=is_live, video=video)
