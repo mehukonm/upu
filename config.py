@@ -38,9 +38,9 @@ class Config:
 
         self.COOKIES_URL: List[str] = self._parse_cookies()
 
-        self.DEV_NAME: str = getenv("DEV_NAME", "Shreyansh Raghuvanshi")
-        self.DEV_USERNAME: str = getenv("DEV_USERNAME", "@Shreyansh_Raghuvanshi01")
-        self.DEV_GITHUB: str = getenv("DEV_GITHUB", "https://github.com/sm1302365-gif/OpenHeartsMusic.git")
+        self.DEV_NAME: str = getenv("DEV_NAME", "Alexx")
+        self.DEV_USERNAME: str = getenv("DEV_USERNAME", "@NotyAlexx")
+        self.DEV_GITHUB: str = getenv("DEV_GITHUB", "https://github.com/TEAM-ISTKHAR/IstkharMusic")
 
         self.SUPPORT_CHANNEL: str = getenv("SUPPORT_CHANNEL", "https://t.me/betabot_hub")
         self.SUPPORT_CHAT: str = getenv("SUPPORT_CHAT", "https://t.me/betabot_support")
