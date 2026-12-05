@@ -25,13 +25,13 @@ def fancy(text: str) -> str:
 STARTUP_MESSAGES = [
     f"🤖 {fancy('Bot starting...')}",
     f"⚠️ {fancy('Thank you for bot starting')}",
-    f"🌐 {fancy('Welcome to Universal Network')}",
+    f"🌐 {fancy('Welcome to  BETA BOTS ')}",
     f"⏳ {fancy('Waiting...')}",
 ]
 STARTUP_DELAY = 0.6  # seconds between lines
 
 # Bot ka naam (start message me dikhta hai). Yahin se badal sakte ho.
-BOT_NAME = "Universal X Music"
+BOT_NAME = "KAVYA MUSIC"
 
 
 def start_caption(user: types.User | None) -> str:
