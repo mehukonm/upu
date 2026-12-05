@@ -12,6 +12,7 @@ from functools import wraps
 from pyrogram import filters, types
 from pyrogram.errors import FloodWait, QueryIdInvalid
 
+from IstkharMusic.helpers._btn import blue, green
 from IstkharMusic import tune, app, config, db, lang, logger, queue, tg, yt
 from IstkharMusic.helpers import admin_check, buttons, can_manage_vc
 from IstkharMusic.helpers._helpui import SECTIONS, index_text, section_text
@@ -27,7 +28,7 @@ def safe_callback(func):
         except Exception as e:
             logger.error(f"Error in callback {func.__name__}: {e}", exc_info=True)
             try:
-                await query.answer("❌ An error occurred. Please try again.", show_alert=True)
+                await query.answer("❌ Aɴ ᴇʀʀᴏʀ ᴏᴄᴄᴜʀʀᴇᴅ. Pʟᴇᴀsᴇ ᴛʀʏ ᴀɢᴀɪɴ.", show_alert=True)
             except Exception:
                 pass
     return wrapper
@@ -100,7 +101,7 @@ async def _controls(_, query: types.CallbackQuery):
                 has_permission = True
     
     if not has_permission:
-        return await query.answer("⚠️ You don't have permission to use this.", show_alert=True)
+        return await query.answer("⚠️ Yᴏᴜ ᴅᴏɴ'ᴛ ʜᴀᴠᴇ ᴘᴇʀᴍɪssɪᴏɴ ᴛᴏ ᴜsᴇ ᴛʜɪs.", show_alert=True)
 
     if not await db.get_call(chat_id):
         return await query.answer(query.lang["not_playing"], show_alert=True)
@@ -112,16 +113,16 @@ async def _controls(_, query: types.CallbackQuery):
     if action == "autoplay":
         new_state = not await db.get_autoplay(chat_id)
         await db.set_autoplay(chat_id, new_state)
-        label = "🔁 Autoplay: on ✅" if new_state else "🔁 Autoplay: off"
+        label = "🔁 ᴀᴜᴛᴏᴘʟᴀʏ: ᴏɴ ✅" if new_state else "🔁 ᴀᴜᴛᴏᴘʟᴀʏ: ᴏꜰꜰ"
         rows = []
         for row in (query.message.reply_markup.inline_keyboard if query.message.reply_markup else []):
             new_row = []
             for b in row:
                 if b.callback_data and b.callback_data.startswith("controls autoplay"):
-                    b = types.InlineKeyboardButton(text=label, callback_data=b.callback_data)
+                    b = blue(label, callback_data=b.callback_data)
                 new_row.append(b)
             rows.append(new_row)
-        await query.answer("Autoplay ON ✅" if new_state else "Autoplay OFF")
+        await query.answer("Aᴜᴛᴏᴘʟᴀʏ ON ✅" if new_state else "Aᴜᴛᴏᴘʟᴀʏ OFF")
         try:
             await query.edit_message_reply_markup(types.InlineKeyboardMarkup(rows))
         except Exception:
@@ -272,10 +273,10 @@ async def _controls(_, query: types.CallbackQuery):
 async def handle_seek(query: types.CallbackQuery, chat_id: int, action: str, user: str):
     media = queue.get_current(chat_id)
     if not media or media.is_live:
-        return await query.answer("⚠️ Cannot seek in live streams!", show_alert=True)
+        return await query.answer("⚠️ Cᴀɴɴᴏᴛ sᴇᴇᴋ ɪɴ ʟɪᴠᴇ sᴛʀᴇᴀᴍs!", show_alert=True)
     
     if not media.duration_sec or media.duration_sec == 0:
-        return await query.answer("⚠️ Cannot seek in this track!", show_alert=True)
+        return await query.answer("⚠️ Cᴀɴɴᴏᴛ sᴇᴇᴋ ɪɴ ᴛʜɪs ᴛʀᴀᴄᴋ!", show_alert=True)
     
     # Determine seek amount and direction
     if action == "seek_back_10":
@@ -291,7 +292,7 @@ async def handle_seek(query: types.CallbackQuery, chat_id: int, action: str, use
         seconds = 30
         label = "30s »"
     else:
-        return await query.answer("⚠️ Invalid seek action!", show_alert=True)
+        return await query.answer("⚠️ Iɴᴠᴀʟɪᴅ sᴇᴇᴋ ᴀᴄᴛɪᴏɴ!", show_alert=True)
     
     # Calculate new position
     current_time = getattr(media, 'time', 0)
@@ -299,9 +300,9 @@ async def handle_seek(query: types.CallbackQuery, chat_id: int, action: str, use
     
     # Check if we're at the boundaries
     if new_time == 0 and seconds < 0:
-        return await query.answer(f"⏮️ Already at the beginning!", show_alert=True)
+        return await query.answer(f"⏮️ Aʟʀᴇᴀᴅʏ ᴀᴛ ᴛʜᴇ ʙᴇɢɪɴɴɪɴɢ!", show_alert=True)
     if new_time >= media.duration_sec - 5 and seconds > 0:
-        return await query.answer(f"⏭️ Too close to the end!", show_alert=True)
+        return await query.answer(f"⏭️ Tᴏᴏ ᴄʟᴏsᴇ ᴛᴏ ᴛʜᴇ ᴇɴᴅ!", show_alert=True)
     
     # Perform seek
     success = await tune.seek_stream(chat_id, int(new_time))
@@ -314,12 +315,12 @@ async def handle_seek(query: types.CallbackQuery, chat_id: int, action: str, use
             time_str = time_module.strftime('%M:%S', time_module.gmtime(new_time))
         
         # Use callback answer to avoid FloodWait
-        await query.answer(f"✅ Seeked to {time_str}", show_alert=True)
+        await query.answer(f"✅ Sᴇᴇᴋᴇᴅ ᴛᴏ {time_str}", show_alert=True)
         
         # Try to send reply message with FloodWait handling and auto-delete after 5 seconds
         try:
             sent_msg = await query.message.reply_text(
-                f"✅ Seeked to {time_str}\n\n<blockquote>By {user}</blockquote>"
+                f"✅ Sᴇᴇᴋᴇᴅ ᴛᴏ {time_str}\n\n<blockquote>Bʏ {user}</blockquote>"
             )
             # Auto-delete after 5 seconds
             await asyncio.sleep(5)
@@ -341,15 +342,15 @@ async def handle_loop(query: types.CallbackQuery, chat_id: int, user: str):
     if current_loop == 0:
         new_loop = 1
         text = "🔂 Loop: single track"
-        message = f"🔂 Loop mode set to <b>single track</b>"
+        message = f"🔂 Lᴏᴏᴘ ᴍᴏᴅᴇ sᴇᴛ ᴛᴏ <b>sɪɴɢʟᴇ ᴛʀᴀᴄᴋ</b>"
     elif current_loop == 1:
         new_loop = 10
         text = "🔁 Loop: queue"
-        message = f"🔁 Loop mode set to <b>queue</b>"
+        message = f"🔁 Lᴏᴏᴘ ᴍᴏᴅᴇ sᴇᴛ ᴛᴏ <b>ǫᴜᴇᴜᴇ</b>"
     else:
         new_loop = 0
         text = "➡️ Loop: off"
-        message = f"➡️ Loop mode <b>disabled</b>"
+        message = f"➡️ Lᴏᴏᴘ ᴍᴏᴅᴇ <b>ᴅɪsᴀʙʟᴇᴅ</b>"
     
     await db.set_loop(chat_id, new_loop)
     await query.answer(text, show_alert=False)
