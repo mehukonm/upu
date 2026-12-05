@@ -1,13 +1,13 @@
-# pip install -r requirements.txt
-aiohttp~=3.13.5
-kurigram~=2.2.28
-pillow~=12.2.0
-psutil~=7.2.2
-pymongo~=4.17.0
-pytgcrypto~=1.2.12
-py-tgcalls~=2.2.11
-py-yt-search~=0.6.2
-python-dotenv~=1.2.2
-spotipy~=2.24.0
-PyJWT[crypto]~=2.9.0
+aiohttp
+gTTS
+kurigram
+pillow
+psutil
+pymongo
+pytgcrypto
+py-tgcalls
+py-yt-search
+python-dotenv
+spotipy
+PyJWT[crypto]
 yt-dlp[default] @ git+https://github.com/yt-dlp/yt-dlp.git
