@@ -57,7 +57,7 @@ class MongoDB:
             retryWrites=True,
             retryReads=True
         )
-        self.db = self.mongo.UniversalMusic
+        self.db = self.mongo.Anon
 
         self.admin_list = {}  # Cache admin lists
         self.admin_cache_time = {}  # Track cache freshness
